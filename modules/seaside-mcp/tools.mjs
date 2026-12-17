@@ -1,96 +1,93 @@
-// Tool definitions for the seaside-mcp module. Each tool calls the SEASIDE inbound API through the client
-// and returns a HEARTH-friendly result object.
+// Tool definitions for the seaside-mcp module: each calls SEASIDE's inbound API through the client and returns an
+// MCP-style result ({ content: [{ type: "text", text }], isError }). Shared by HEARTH's tools and the HTTP server.
 
 function asText(obj, isError = false) {
   return { content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], isError };
 }
+const good = (res) => res.status >= 200 && res.status < 300;
+const str = (description) => ({ type: "string", description });
 
 export function seasideTools(client, state = { last: new Map() }) {
+  // every tool: the same try/catch and result shape around one call
+  const tool = (description, inputSchema, call) => ({
+    description,
+    inputSchema: { type: "object", ...inputSchema },
+    run: async (args = {}, ctx) => {
+      try {
+        const out = await call(args, ctx);
+        if (out.missing) return asText({ ok: false, error: out.missing }, true);
+        return asText(out, !out.ok);
+      } catch (err) {
+        return asText({ ok: false, error: err.message, seaside_url: client.config().url }, true);
+      }
+    },
+  });
+
   return {
-    status: {
-      description: "Check the SEASIDE inbound API is reachable and which character we speak as.",
-      run: async () => {
-        try {
-          const res = await client.status();
-          return asText({
-            ok: res.status === 200,
-            status: res.status,
-            seaside_url: client.config().url,
-            configured_as: client.config().charId,
-            response: res.body,
-          });
-        } catch (err) {
-          return asText({ ok: false, error: err.message, seaside_url: client.config().url }, true);
-        }
-      },
-    },
+    status: tool("Check the SEASIDE inbound API is reachable and which character we speak as.", { properties: {} }, async () => {
+      const res = await client.status();
+      return { ok: good(res), status: res.status, seaside_url: client.config().url, as: client.config().charId, response: res.body };
+    }),
 
-    speak: {
-      description: "Send a message to SEASIDE as the configured outside-voiced character.",
-      run: async ({ text, room }) => {
-        if (!text) return asText({ ok: false, error: "text is required" }, true);
-        try {
-          const res = await client.speak(text, room);
-          return asText({ ok: res.status === 200, status: res.status, sent: text, room, response: res.body });
-        } catch (err) {
-          return asText({ ok: false, error: err.message, sent: text }, true);
-        }
-      },
-    },
+    speak: tool(
+      "Say something in SEASIDE's open room as the configured outside-voiced character. Answers come later: use listen.",
+      { properties: { text: str("What to say") }, required: ["text"] },
+      async ({ text }) => {
+        if (!text) return { missing: "text is required" };
+        const res = await client.speak(text);
+        return { ok: good(res), status: res.status, sent: text, response: res.body };
+      }
+    ),
 
-    listen: {
-      description: "Poll SEASIDE /v1/history for replies after a given timestamp. Tracks last seen 'at' per session.",
-      run: async ({ after }, ctx) => {
-        const session = ctx?.session || "default";
-        const since = after || state.last.get(session) || "";
-        try {
-          const res = await client.listen(since);
-          const messages = Array.isArray(res.body?.messages) ? res.body.messages : [];
-          const latest = messages.reduce((m, x) => (x.at && x.at > m ? x.at : m), since);
-          if (latest) state.last.set(session, latest);
-          return asText({ ok: res.status === 200, status: res.status, since, messages });
-        } catch (err) {
-          return asText({ ok: false, error: err.message }, true);
-        }
-      },
-    },
+    listen: tool(
+      "Read what was said in SEASIDE after a moment (milliseconds). Without one, it carries on from the last listen.",
+      { properties: { after: { type: "number", description: "Milliseconds, as a message's `at` gives it" }, session: str("A chat id") } },
+      async ({ after, session }, ctx) => {
+        const key = session || ctx?.session || "default";
+        const since = Number(after || state.last.get(key) || 0);
+        const res = await client.history({ after: since || undefined, session });
+        const messages = Array.isArray(res.body?.messages) ? res.body.messages : [];
+        const latest = messages.reduce((m, x) => (Number(x.at) > m ? Number(x.at) : m), since);
+        if (latest) state.last.set(key, latest);
+        return { ok: good(res), status: res.status, since, latest, messages };
+      }
+    ),
 
-    engines: {
-      description: "List available picture or song engines on SEASIDE.",
-      run: async ({ kind }) => {
-        try {
-          const res = await client.engines(kind);
-          return asText({ ok: res.status === 200, status: res.status, kind, response: res.body });
-        } catch (err) {
-          return asText({ ok: false, error: err.message }, true);
-        }
-      },
-    },
+    engines: tool("List SEASIDE's picture and song engines (names and kinds).", { properties: {} }, async () => {
+      const res = await client.engines();
+      return { ok: good(res), status: res.status, response: res.body };
+    }),
 
-    picture: {
-      description: "Ask SEASIDE to generate a picture.",
-      run: async ({ prompt, width, height, engine }) => {
-        if (!prompt) return asText({ ok: false, error: "prompt is required" }, true);
-        try {
-          const res = await client.picture({ prompt, width, height, engine });
-          return asText({ ok: res.status === 200, status: res.status, prompt, response: res.body });
-        } catch (err) {
-          return asText({ ok: false, error: err.message, prompt }, true);
-        }
+    picture: tool(
+      "Ask SEASIDE to make a picture. It lands in SEASIDE's albums; data: true also sends it back as base64.",
+      {
+        properties: {
+          prompt: str("What the picture shows"),
+          size: str("square, portrait, landscape or wide"),
+          album: str("Album name"),
+          negative: str("What to leave out"),
+          data: { type: "boolean", description: "Send the picture back too" },
+        },
+        required: ["prompt"],
       },
-    },
+      async (a) => {
+        if (!a.prompt) return { missing: "prompt is required" };
+        const res = await client.picture(a);
+        return { ok: good(res), status: res.status, prompt: a.prompt, response: res.body };
+      }
+    ),
 
-    song: {
-      description: "Ask SEASIDE to generate a song.",
-      run: async ({ title, style, lyrics, engine }) => {
-        if (!title) return asText({ ok: false, error: "title is required" }, true);
-        try {
-          const res = await client.song({ title, style, lyrics, engine });
-          return asText({ ok: res.status === 200, status: res.status, title, response: res.body });
-        } catch (err) {
-          return asText({ ok: false, error: err.message, title }, true);
-        }
+    song: tool(
+      "Ask SEASIDE to start a song. It lands in SEASIDE's music library when the engine finishes.",
+      {
+        properties: { title: str("Song title"), style: str("Style or genre"), lyrics: str("Lyrics"), seconds: { type: "number" } },
+        required: ["title", "style"],
       },
-    },
+      async (a) => {
+        if (!a.title || !a.style) return { missing: "title and style are required" };
+        const res = await client.song(a);
+        return { ok: good(res), status: res.status, title: a.title, response: res.body };
+      }
+    ),
   };
 }

@@ -7,7 +7,8 @@ import { createSeasideClient } from "./client.mjs";
 import { seasideTools } from "./tools.mjs";
 import { startSeasideMcpServer } from "./server.mjs";
 
-let live = null;
+let live = null; // { cfg, client, tools }, made in start()
+let httpServer = null;
 
 function loadConfig(root) {
   const file = path.join(root, ".hearth", "seaside-mcp.json");
@@ -21,33 +22,32 @@ function loadConfig(root) {
   };
 }
 
-function notReady() {
-  return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "seaside-mcp not started yet" }, null, 2) }], isError: true };
+const NOT_SET = "seaside-mcp isn't configured: set SEASIDE_URL and SEASIDE_TOKEN (env or .hearth/seaside-mcp.json).";
+
+function notReady(why) {
+  return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: why }, null, 2) }], isError: true };
 }
 
-// The loader checks tools at module load time, so we export delegates that call into the live tools object
-// created during start(). This keeps the heavy client setup in start() while satisfying the loader contract.
-const exportedTools = {
-  status: { description: "Check the SEASIDE inbound API is reachable.", run: async (args, ctx) => (live ? live.tools.status.run(args, ctx) : notReady()) },
-  speak: { description: "Send a message to SEASIDE as the configured outside-voiced character.", run: async (args, ctx) => (live ? live.tools.speak.run(args, ctx) : notReady()) },
-  listen: { description: "Poll SEASIDE /v1/history for replies.", run: async (args, ctx) => (live ? live.tools.listen.run(args, ctx) : notReady()) },
-  engines: { description: "List available picture or song engines on SEASIDE.", run: async (args, ctx) => (live ? live.tools.engines.run(args, ctx) : notReady()) },
-  picture: { description: "Ask SEASIDE to generate a picture.", run: async (args, ctx) => (live ? live.tools.picture.run(args, ctx) : notReady()) },
-  song: { description: "Ask SEASIDE to generate a song.", run: async (args, ctx) => (live ? live.tools.song.run(args, ctx) : notReady()) },
-};
+// The loader reads `tools` when the module is imported, before start() has the config. So the exported tools are
+// thin delegates into the live tools made in start(); their descriptions come from the same definitions.
+const shapes = seasideTools({ config: () => ({}) });
+const exportedTools = Object.fromEntries(
+  Object.entries(shapes).map(([name, t]) => [
+    name,
+    {
+      description: t.description,
+      inputSchema: t.inputSchema,
+      run: async (args, ctx) => (live ? live.tools[name].run(args, ctx) : notReady(NOT_SET)),
+    },
+  ])
+);
 
 export default {
   name: "seaside",
   routes: {
     "GET /about": {
       home: false,
-      run: ({ who }) => ({
-        ok: true,
-        module: "seaside-mcp",
-        version: "0.3.0",
-        who,
-        note: "Tools are exposed through HEARTH's tool system; see GET /hearth/modules.",
-      }),
+      run: ({ who }) => ({ ok: true, module: "seaside-mcp", version: "0.3.1", who, configured: Boolean(live) }),
     },
   },
   tools: exportedTools,
@@ -55,22 +55,20 @@ export default {
   async start({ root, log }) {
     const cfg = loadConfig(root);
     if (!cfg.url || !cfg.token) {
-      log("not configured: set SEASIDE_URL and SEASIDE_TOKEN (env or .hearth/seaside-mcp.json).");
+      log(NOT_SET);
+      return;
     }
-    const client = createSeasideClient({ url: cfg.url || "http://localhost:15700", token: cfg.token || "missing", charId: cfg.charId });
+    const client = createSeasideClient(cfg);
     live = { cfg, client, tools: seasideTools(client) };
-
     if (cfg.mcpPort) {
-      this._http = await startSeasideMcpServer({ tools: live.tools, port: cfg.mcpPort, host: cfg.mcpHost });
+      httpServer = await startSeasideMcpServer({ tools: live.tools, port: cfg.mcpPort, host: cfg.mcpHost });
       log(`HTTP MCP server on http://${cfg.mcpHost}:${cfg.mcpPort}/mcp`);
     }
   },
 
   async stop() {
-    if (this._http) {
-      await this._http.stop();
-      this._http = null;
-    }
+    if (httpServer) await httpServer.stop();
+    httpServer = null;
     live = null;
   },
 };

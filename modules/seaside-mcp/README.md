@@ -5,7 +5,7 @@ HTTP MCP server for callers outside HEARTH.
 
 ## What it does
 
-- Registers six tools under the `seaside.` namespace:
+- Registers six tools under the `seaside.` namespace (named `seaside_<tool>` on the HTTP MCP server):
   - `seaside.status` — check the SEASIDE inbound API is reachable
   - `seaside.speak` — send a message as the configured outside-voiced character
   - `seaside.listen` — poll `/v1/history` for replies, tracking the last seen `at` per session
@@ -20,7 +20,7 @@ Create `<root>/.hearth/seaside-mcp.json`:
 
 ```json
 {
-  "url": "http://100.117.100.57:15700",
+  "url": "http://<seaside-host>:15700",
   "token": "your-seaside-inbound-token",
   "charId": "pandora-dee-fae",
   "mcpPort": 15701,
