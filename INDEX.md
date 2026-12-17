@@ -42,6 +42,11 @@ in `docs/DESIGN.md` §9, not here.
 | `src/modules/loader.mjs` | Finds and checks modules (a `module.mjs` in each folder under `modules/`, and `<root>/.hearth/modules.json`); `GET /hearth/modules`. |
 | `modules/README.md` | How to write a module. Upstream ships no modules: a fork's own go in `modules/`, listed in `modules/INDEX.md`. |
 | `modules/INDEX.md` | A fork's own module files (empty upstream). |
+| `modules/seaside-mcp/module.mjs` | HEARTH module entry for the SEASIDE bridge. |
+| `modules/seaside-mcp/client.mjs` | SEASIDE inbound API client. |
+| `modules/seaside-mcp/tools.mjs` | Tool handlers: `status`, `speak`, `listen`, `engines`, `picture`, `song`. |
+| `modules/seaside-mcp/server.mjs` | Streamable HTTP MCP server for external callers. |
+| `modules/seaside-mcp/README.md` | How to configure the module. |
 
 ## The vault on disk
 
@@ -62,6 +67,7 @@ in `docs/DESIGN.md` §9, not here.
 | `tests/auth.test.mjs` | `src/auth/*`, `src/net/hello.mjs` |
 | `tests/vault.test.mjs` | End to end on a real server: the vault routes, walls, refusals, hard names. |
 | `tests/modules.test.mjs` | `src/modules/loader.mjs` and its wiring: loading, walls, refusals, modules.json. |
+| `tests/modules/seaside-mcp.test.mjs` | The seaside-mcp module: loading, tools, fake SEASIDE server, HTTP MCP endpoint. |
 | `tests/fixtures/modules/echo/module.mjs` | A test module that works. |
 | `tests/fixtures/modules/bad-name/module.mjs` | A test module with a name the core keeps (left out). |
 | `tests/fixtures/modules/broken-start/module.mjs` | A test module whose start() fails (left out). |
