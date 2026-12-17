@@ -5,7 +5,7 @@ function asText(obj, isError = false) {
   return { content: [{ type: "text", text: JSON.stringify(obj, null, 2) }], isError };
 }
 
-export function seasideTools(client) {
+export function seasideTools(client, state = { last: new Map() }) {
   return {
     status: {
       description: "Check the SEASIDE inbound API is reachable and which character we speak as.",
@@ -42,12 +42,12 @@ export function seasideTools(client) {
       description: "Poll SEASIDE /v1/history for replies after a given timestamp. Tracks last seen 'at' per session.",
       run: async ({ after }, ctx) => {
         const session = ctx?.session || "default";
-        const since = after || listen.last.get(session) || "";
+        const since = after || state.last.get(session) || "";
         try {
           const res = await client.listen(since);
           const messages = Array.isArray(res.body?.messages) ? res.body.messages : [];
           const latest = messages.reduce((m, x) => (x.at && x.at > m ? x.at : m), since);
-          if (latest) listen.last.set(session, latest);
+          if (latest) state.last.set(session, latest);
           return asText({ ok: res.status === 200, status: res.status, since, messages });
         } catch (err) {
           return asText({ ok: false, error: err.message }, true);
@@ -94,6 +94,3 @@ export function seasideTools(client) {
     },
   };
 }
-
-// Map of last seen `at` per session, shared across tool calls.
-listen.last = new Map();
